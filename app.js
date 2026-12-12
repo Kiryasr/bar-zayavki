@@ -768,34 +768,34 @@
 
   // --- Выгрузка в Excel ---
 
+  // Строки для Excel и номер поставщика у каждой строки (по нему объединяются ячейки).
   function exportRows(fromDraft, order) {
-    var rows = [["Поставщик", "Контакт", "Категория", "Название продукции", "Ед.изм.", "Заявка", "Остаток"]];
+    var rows = [["Поставщик", "Контакт", "Категория", "Название продукции", "Ед.изм.", "Заявка", "Остаток"]], groups = [null];
     if (fromDraft) {
       pt.catalog.forEach(function (s) {
-        var first = true;
+        var contact = [s.contact, phonePretty(s.phone)].filter(Boolean).join(", ");
         s.items.forEach(function (it) {
           var e = entry(it.id);
-          rows.push([first ? s.name : "", first ? [s.contact, phonePretty(s.phone)].filter(Boolean).join(", ") : "",
-            it.cat, it.name, it.unit, e.qty > 0 ? e.qty : "", leftValue(e.left)]);
-          first = false;
+          rows.push([s.name, contact, it.cat, it.name, it.unit, e.qty > 0 ? e.qty : "", leftValue(e.left)]);
+          groups.push(s.id);
         });
       });
     } else {
-      var last = null;
       order.lines.forEach(function (l) {
-        rows.push([l.supId !== last ? l.supName : "", l.supId !== last ? phonePretty(l.phone) : "", l.cat, l.name, l.unit, l.qty, leftValue(l.left)]);
-        last = l.supId;
+        rows.push([l.supName, phonePretty(l.phone), l.cat, l.name, l.unit, l.qty, leftValue(l.left)]);
+        groups.push(l.supId);
       });
     }
-    return rows;
+    return { rows: rows, groups: groups };
   }
+
 
   function leftValue(v) {
     var t = String(v || "").trim();
     return /^\d+([.,]\d+)?$/.test(t) ? Number(t.replace(",", ".")) : t;
   }
 
-  function shareExcel(rows, iso) {
+  function shareExcel(data, iso) {
     if (typeof window.makeXlsx !== "function") {
       toast("Приложение обновилось не до конца. Закройте его и откройте снова.");
       return;
@@ -803,7 +803,11 @@
     var name = "Заявка " + pt.name.replace(/[\\/:*?"<>|]/g, " ") + " " + shortDate(iso) + ".xlsx";
     var blob, file = null;
     try {
-      blob = window.makeXlsx(rows, { sheet: "Заявка", widths: [22, 22, 18, 40, 9, 9, 10], highlightCol: 5 });
+      blob = window.makeXlsx(data.rows, {
+        sheet: "Заявка", widths: [22, 22, 18, 40, 9, 9, 10], highlightCol: 5,
+        // Поставщик и контакт — одна ячейка на поставщика, категория — одна ячейка на категорию внутри поставщика.
+        groups: data.groups, mergeCols: [0, 1, 2], boldCol: 0
+      });
       file = new File([blob], name, { type: blob.type });
     } catch (e) {
       toast("Не получилось сделать файл: " + (e && e.message ? e.message : "ошибка"));

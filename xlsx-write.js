@@ -1,6 +1,9 @@
 /* Создание .xlsx прямо в браузере, без библиотек и без интернета.
-   makeXlsx(rows, {sheet, widths, highlightCol}) → Blob. Первая строка — заголовок (жирный, закреплён).
-   Числа пишутся числами, остальное текстом. Строки, где в highlightCol есть значение, выделяются. */
+   makeXlsx(rows, {sheet, widths, highlightCol, groups, mergeCols, boldCol}) → Blob.
+   Первая строка — заголовок (жирный, закреплён). Числа пишутся числами, остальное текстом.
+   Строки, где в highlightCol есть значение, выделяются.
+   mergeCols: колонки, где одинаковые значения подряд (внутри одной группы из groups) сливаются в одну ячейку.
+   Первая из mergeCols сливается по всей группе. */
 (function () {
   "use strict";
 
@@ -45,13 +48,33 @@
 
   window.makeXlsx = function (rows, opt) {
     opt = opt || {};
-    var hl = opt.highlightCol;
+    var hl = opt.highlightCol, mcols = opt.mergeCols || [], groups = opt.groups || [];
+    // Диапазоны слияния: для каждой колонки ищем подряд идущие строки с тем же значением и той же группой.
+    var merges = [], covered = {};
+    mcols.forEach(function (c, k) {
+      var start = 1;
+      for (var r = 1; r <= rows.length; r++) {
+        var same = r < rows.length && groups[r] === groups[start] &&
+          (k === 0 || String(rows[r][c]) === String(rows[start][c]));
+        if (same) continue;
+        if (r - 1 > start) {
+          merges.push(col(c) + (start + 1) + ":" + col(c) + r);
+          for (var q = start + 1; q < r; q++) covered[q + ":" + c] = 1;
+        }
+        start = r;
+      }
+    });
+    var isM = {};
+    mcols.forEach(function (c) { isM[c] = 1; });
     var sheetRows = rows.map(function (row, r) {
-      // Стили: 1 — заголовок, 2 — выделенная строка (есть заявка), 0 — обычная.
-      var style = r === 0 ? 1 : (hl != null && row[hl] !== "" && row[hl] != null ? 2 : 0);
+      // Стили: 1 — заголовок, 2 — выделенная строка (есть заявка), 0 — обычная,
+      // 3 — объединяемая колонка (по центру по высоте), 4 — то же жирным.
+      var rowStyle = r === 0 ? 1 : (hl != null && row[hl] !== "" && row[hl] != null ? 2 : 0);
       var cells = row.map(function (v, c) {
+        var style = rowStyle;
+        if (r > 0 && isM[c]) { style = c === opt.boldCol ? 4 : 3; if (covered[r + ":" + c]) v = ""; }
         var ref = col(c) + (r + 1), s = style ? ' s="' + style + '"' : "";
-        if (v === "" || v == null) return style ? '<c r="' + ref + '"' + s + "/>" : "";
+        if (v === "" || v == null) return '<c r="' + ref + '"' + s + "/>";
         if (typeof v === "number" && isFinite(v)) return '<c r="' + ref + '"' + s + "><v>" + v + "</v></c>";
         return '<c r="' + ref + '"' + s + ' t="inlineStr"><is><t xml:space="preserve">' + x(v) + "</t></is></c>";
       }).join("");
@@ -65,14 +88,20 @@
     var sheet = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<worksheet ' + NS + " " + REL + ">" +
       '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>' +
       (cols ? "<cols>" + cols + "</cols>" : "") + "<sheetData>" + sheetRows + "</sheetData>" +
-      (rows[0] ? '<autoFilter ref="A1:' + col(rows[0].length - 1) + rows.length + '"/>' : "") + "</worksheet>";
+      (rows[0] ? '<autoFilter ref="A1:' + col(rows[0].length - 1) + rows.length + '"/>' : "") +
+      (merges.length ? '<mergeCells count="' + merges.length + '">' + merges.map(function (m) { return '<mergeCell ref="' + m + '"/>'; }).join("") + "</mergeCells>" : "") +
+      "</worksheet>";
     var styles = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<styleSheet ' + NS + ">" +
       '<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>' +
       '<fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>' +
       '<fill><patternFill patternType="solid"><fgColor rgb="FFDCE7FB"/></patternFill></fill>' +
       '<fill><patternFill patternType="solid"><fgColor rgb="FFFFF4CE"/></patternFill></fill></fills>' +
-      '<borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs>' +
-      '<cellXfs count="3"><xf/><xf fontId="1" fillId="2" applyFont="1" applyFill="1"/><xf fillId="3" applyFill="1"/></cellXfs>' +
+      '<borders count="2"><border/><border><left style="thin"><color rgb="FFC8CDD5"/></left><right style="thin"><color rgb="FFC8CDD5"/></right>' +
+      '<top style="thin"><color rgb="FFC8CDD5"/></top><bottom style="thin"><color rgb="FFC8CDD5"/></bottom></border></borders><cellStyleXfs count="1"><xf/></cellStyleXfs>' +
+      '<cellXfs count="5"><xf borderId="1" applyBorder="1"/><xf fontId="1" fillId="2" borderId="1" applyFont="1" applyFill="1" applyBorder="1"/>' +
+      '<xf fillId="3" borderId="1" applyFill="1" applyBorder="1"/>' +
+      '<xf borderId="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>' +
+      '<xf fontId="1" borderId="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf></cellXfs>' +
       '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
     return zip([
       { name: "[Content_Types].xml", data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
