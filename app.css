@@ -200,3 +200,5 @@ body.with-footer .tabbar { display: none; }
   border-top: 1px solid var(--line); color: var(--text); text-decoration: none; font-size: 16px; }
 .edit-row small { color: var(--muted2); font-size: 13px; white-space: nowrap; }
 .units { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 8px; }
+.chips.points { margin-top: -6px; margin-bottom: 14px; }
+a.chip { text-decoration: none; display: inline-flex; align-items: center; }

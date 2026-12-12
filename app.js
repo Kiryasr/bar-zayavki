@@ -8,12 +8,23 @@
 
   // ---------- данные ----------
 
+  function newPoint(name) { return { id: "p" + uid(), name: name, catalog: [], draft: null, history: [] }; }
+
+  // Каждая точка (подразделение) хранит свой справочник, черновик и историю.
   function load() {
-    try {
-      var s = JSON.parse(localStorage.getItem(KEY) || "null");
-      if (s && s.catalog) return s;
-    } catch (e) { /* испорченные данные: начинаем заново */ }
-    return { catalog: [], draft: null, history: [], settings: { title: "Заявка от бара" } };
+    var s = null;
+    try { s = JSON.parse(localStorage.getItem(KEY) || "null"); } catch (e) { s = null; /* испорченные данные: начинаем заново */ }
+    if (s && s.catalog && !s.points) {
+      // Данные первой версии, без точек: всё переносим в точку «Бар».
+      s = { points: [{ id: "p1", name: "Бар", catalog: s.catalog, draft: s.draft, history: s.history || [] }], cur: "p1" };
+    }
+    if (!s || !s.points || !s.points.length) s = { points: [newPoint("Бар")] };
+    if (!s.points.some(function (x) { return x.id === s.cur; })) s.cur = s.points[0].id;
+    return s;
+  }
+  function point() {
+    for (var i = 0; i < db.points.length; i++) if (db.points[i].id === db.cur) return db.points[i];
+    return db.points[0];
   }
   function save() {
     try { localStorage.setItem(KEY, JSON.stringify(db)); }
@@ -23,27 +34,29 @@
   function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
 
   var db = load();
+  var pt = point();
+  function switchPoint(id) { db.cur = id; pt = point(); save(); ui.sup = null; ui.q = ""; ui.only = false; }
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function () {});
 
   function supplier(id) {
-    for (var i = 0; i < db.catalog.length; i++) if (db.catalog[i].id === id) return db.catalog[i];
+    for (var i = 0; i < pt.catalog.length; i++) if (pt.catalog[i].id === id) return pt.catalog[i];
     return null;
   }
   function totalItems() {
-    return db.catalog.reduce(function (n, s) { return n + s.items.length; }, 0);
+    return pt.catalog.reduce(function (n, s) { return n + s.items.length; }, 0);
   }
-  function entry(itemId) { return (db.draft && db.draft.entries[itemId]) || { left: "", qty: 0 }; }
+  function entry(itemId) { return (pt.draft && pt.draft.entries[itemId]) || { left: "", qty: 0 }; }
   function setEntry(itemId, patch) {
     var e = Object.assign({}, entry(itemId), patch);
-    if (!e.left && !e.qty) delete db.draft.entries[itemId];
-    else db.draft.entries[itemId] = e;
+    if (!e.left && !e.qty) delete pt.draft.entries[itemId];
+    else pt.draft.entries[itemId] = e;
     save();
   }
 
   // Строки заявки по поставщикам: [{sup:{id,name,contact,phone}, lines:[{cat,name,unit,qty,left}]}]
   function draftGroups() {
     var out = [];
-    db.catalog.forEach(function (s) {
+    pt.catalog.forEach(function (s) {
       var lines = [];
       s.items.forEach(function (it) {
         var e = entry(it.id);
@@ -54,8 +67,8 @@
     return out;
   }
   function filledCount() {
-    if (!db.draft) return 0;
-    return Object.keys(db.draft.entries).length;
+    if (!pt.draft) return 0;
+    return Object.keys(pt.draft.entries).length;
   }
   function orderCount(groups) {
     return groups.reduce(function (n, g) { return n + g.lines.length; }, 0);
@@ -98,7 +111,7 @@
   }
 
   function messageText(group, iso) {
-    var out = [(db.settings.title || "Заявка от бара") + ", " + shortDate(iso), group.sup.name, ""];
+    var out = ["Заявка — " + pt.name + ", " + shortDate(iso), group.sup.name, ""];
     var cat = null;
     group.lines.forEach(function (l) {
       if (l.cat !== cat) { cat = l.cat; if (cat) out.push(cat); }
@@ -154,33 +167,35 @@
     tabbar.querySelectorAll("a").forEach(function (a) {
       a.classList.toggle("on", a.dataset.tab === (parts[0] === "catalog" || parts[0] === "sup" || parts[0] === "item" ? "catalog" : "home"));
     });
-    if (parts[0] === "fill" && db.draft) return renderFill();
-    if (parts[0] === "review" && db.draft) return renderReview();
-    if (parts[0] === "send" && db.draft) return renderSend(parts[1]);
+    if (parts[0] === "fill" && pt.draft) return renderFill();
+    if (parts[0] === "review" && pt.draft) return renderReview();
+    if (parts[0] === "send" && pt.draft) return renderSend(parts[1]);
     if (parts[0] === "history") return renderHistory();
     if (parts[0] === "order") return renderOrder(parts[1]);
     if (parts[0] === "catalog") return renderCatalog();
     if (parts[0] === "sup") return renderSupplier(parts[1]);
     if (parts[0] === "item") return renderItem(parts[1], parts[2]);
+    if (parts[0] === "points") return renderPoints();
     return renderHome();
   }
 
   function renderHome() {
     var now = new Date().toISOString();
-    var h = '<div class="hero"><div><div class="hero-date">' + esc(longDate(now)) + '</div><h1>Заявки бара</h1></div>' +
-      '<div class="pill">Работает без сети</div></div>';
-    if (!db.catalog.length) {
+    var h = '<div class="hero"><div><div class="hero-date">' + esc(longDate(now)) + '</div><h1>Заявки</h1></div>' +
+      '<div class="pill">Работает без сети</div></div>' + pointChips();
+    if (!pt.catalog.length) {
       app.innerHTML = h + '<div class="card"><div class="big" style="margin-top:0">Сначала загрузите бланк</div>' +
         '<p class="hint" style="margin:0 0 14px">Выберите Excel-файл с бланком заявки (колонки «Поставщик», «Категория», «Название продукции», «Ед. изм.»). ' +
         "Файл останется только в этом телефоне.</p>" + importButton("Выбрать файл Excel") + "</div>";
       bindImport();
+      bindPointChips();
       return;
     }
-    if (db.draft) {
+    if (pt.draft) {
       var groups = draftGroups(), filled = filledCount(), total = totalItems();
       var pct = total ? Math.round(filled * 100 / total) : 0;
-      var sentN = groups.filter(function (g) { return db.draft.sent[g.sup.id]; }).length;
-      h += '<div class="card"><div class="label">Черновик заявки от ' + esc(dayMonth(db.draft.created)) + "</div>" +
+      var sentN = groups.filter(function (g) { return pt.draft.sent[g.sup.id]; }).length;
+      h += '<div class="card"><div class="label">Черновик заявки от ' + esc(dayMonth(pt.draft.created)) + "</div>" +
         '<div class="big">Заполнено ' + filled + " из " + total + " позиций</div>" +
         '<div class="progress"><div style="width:' + pct + '%"></div></div>' +
         '<p class="hint">' + (groups.length
@@ -191,19 +206,20 @@
     } else {
       h += '<button class="btn" id="new">+ Новая заявка</button>';
     }
-    var hist = db.history.slice(0, 5);
-    h += '<div class="section-title"><h2>Прошлые заявки</h2>' + (db.history.length > 5 ? '<a href="#/history">Все</a>' : "") + "</div>";
+    var hist = pt.history.slice(0, 5);
+    h += '<div class="section-title"><h2>Прошлые заявки</h2>' + (pt.history.length > 5 ? '<a href="#/history">Все</a>' : "") + "</div>";
     h += hist.length ? '<div class="list">' + hist.map(historyRow).join("") + "</div>"
       : '<div class="empty">Здесь появятся завершённые заявки</div>';
     app.innerHTML = h;
+    bindPointChips();
     document.getElementById("new").onclick = function () {
-      if (db.draft && filledCount() && !confirm("Начать новую заявку? Незавершённый черновик удалится.")) return;
+      if (pt.draft && filledCount() && !confirm("Начать новую заявку? Незавершённый черновик удалится.")) return;
       newDraft({});
     };
   }
 
   function newDraft(entries) {
-    db.draft = { id: uid(), created: new Date().toISOString(), entries: entries, sent: {} };
+    pt.draft = { id: uid(), created: new Date().toISOString(), entries: entries, sent: {} };
     save();
     ui.sup = null; ui.q = ""; ui.only = false;
     location.hash = "#/fill";
@@ -223,8 +239,8 @@
 
   function renderFill() {
     document.body.classList.add("with-footer");
-    if (!ui.sup || !supplier(ui.sup)) ui.sup = db.catalog[0] && db.catalog[0].id;
-    app.innerHTML = top("Заявка " + dayMonth(db.draft.created), "#/", "") +
+    if (!ui.sup || !supplier(ui.sup)) ui.sup = pt.catalog[0] && pt.catalog[0].id;
+    app.innerHTML = top("Заявка " + dayMonth(pt.draft.created), "#/", db.points.length > 1 ? pt.name : "") +
       '<div class="sticky"><label for="q" style="position:absolute;left:-9999px">Поиск</label>' +
       '<input id="q" class="search" type="search" placeholder="Поиск позиции" autocomplete="off" value="' + esc(ui.q) + '">' +
       '<div class="chips" id="chips"></div></div>' +
@@ -266,7 +282,7 @@
 
   function drawChips() {
     var el = document.getElementById("chips"); if (!el) return;
-    el.innerHTML = db.catalog.map(function (s) {
+    el.innerHTML = pt.catalog.map(function (s) {
       var n = supOrderCount(s), on = !ui.q && s.id === ui.sup;
       return '<button class="chip' + (on ? " on" : "") + '" data-id="' + esc(s.id) + '">' + esc(s.name) + (n ? " · " + n : "") + "</button>";
     }).join("");
@@ -289,7 +305,7 @@
     var q = ui.q.trim().toLowerCase(), h = "", where = document.getElementById("where");
     if (q) {
       var found = [];
-      db.catalog.forEach(function (s) {
+      pt.catalog.forEach(function (s) {
         s.items.forEach(function (it) {
           if ((it.name + " " + it.cat).toLowerCase().indexOf(q) >= 0 && (!ui.only || entry(it.id).qty > 0)) found.push(rowHtml(it, s.name));
         });
@@ -335,7 +351,7 @@
     h += '<p class="hint" style="margin:0 0 14px">' + positions(orderCount(groups)) + " у " + suppliersWord(groups.length) +
       ". Отправьте каждому его часть.</p>";
     groups.forEach(function (g) {
-      var sent = db.draft.sent[g.sup.id];
+      var sent = pt.draft.sent[g.sup.id];
       h += '<div class="card"><div class="sup-head"><div><div class="t">' + esc(g.sup.name) + '</div><div class="label">' +
         positions(g.lines.length) + "</div></div>" +
         '<div class="status' + (sent ? " ok" : "") + '">' + (sent ? "Отправлено ✓" : "Не отправлено") + "</div></div>" +
@@ -349,9 +365,9 @@
       '<div class="gap"></div><button class="btn ghost" id="finish">Завершить заявку</button>' +
       '<p class="hint">Завершённая заявка уйдёт в «Прошлые заявки».</p>';
     app.innerHTML = h;
-    document.getElementById("excel").onclick = function () { shareExcel(exportRows(true), db.draft.created); };
+    document.getElementById("excel").onclick = function () { shareExcel(exportRows(true), pt.draft.created); };
     document.getElementById("finish").onclick = function () {
-      var unsent = groups.filter(function (g) { return !db.draft.sent[g.sup.id]; }).length;
+      var unsent = groups.filter(function (g) { return !pt.draft.sent[g.sup.id]; }).length;
       if (unsent && !confirm("Не отправлено поставщикам: " + unsent + ". Всё равно завершить?")) return;
       finishDraft(groups);
     };
@@ -364,9 +380,9 @@
         lines.push({ supId: g.sup.id, supName: g.sup.name, phone: g.sup.phone, itemId: l.id, cat: l.cat, name: l.name, unit: l.unit, qty: l.qty, left: l.left });
       });
     });
-    db.history.unshift({ id: db.draft.id, created: db.draft.created, finished: new Date().toISOString(), lines: lines, sent: db.draft.sent });
-    db.history = db.history.slice(0, 200);
-    db.draft = null;
+    pt.history.unshift({ id: pt.draft.id, created: pt.draft.created, finished: new Date().toISOString(), lines: lines, sent: pt.draft.sent });
+    pt.history = pt.history.slice(0, 200);
+    pt.draft = null;
     save();
     toast("Заявка сохранена в истории");
     location.hash = "#/";
@@ -377,7 +393,7 @@
   function renderSend(supId) {
     var g = draftGroups().filter(function (x) { return x.sup.id === supId; })[0];
     if (!g) { location.hash = "#/review"; return; }
-    var text = messageText(g, db.draft.created), sent = !!db.draft.sent[supId];
+    var text = messageText(g, pt.draft.created), sent = !!pt.draft.sent[supId];
     var digits = String(g.sup.phone || "").replace(/\D/g, "");
     var h = top(g.sup.name, "#/review", "") +
       (g.sup.phone || g.sup.contact ? '<p class="hint" style="margin:-6px 0 12px">' + esc([g.sup.contact, phonePretty(g.sup.phone)].filter(Boolean).join(" · ")) + "</p>" : "") +
@@ -392,7 +408,7 @@
     app.innerHTML = h;
     var msg = document.getElementById("msg");
     function markSent(v) {
-      if (v) db.draft.sent[supId] = new Date().toISOString(); else delete db.draft.sent[supId];
+      if (v) pt.draft.sent[supId] = new Date().toISOString(); else delete pt.draft.sent[supId];
       save();
       document.getElementById("sent").checked = !!v;
     }
@@ -420,7 +436,7 @@
 
   function renderHistory() {
     app.innerHTML = top("Прошлые заявки", "#/") +
-      (db.history.length ? '<div class="list">' + db.history.map(historyRow).join("") + "</div>" : '<div class="empty">Пока пусто</div>');
+      (pt.history.length ? '<div class="list">' + pt.history.map(historyRow).join("") + "</div>" : '<div class="empty">Пока пусто</div>');
   }
 
   function orderGroups(o) {
@@ -433,7 +449,7 @@
   }
 
   function renderOrder(id) {
-    var o = db.history.filter(function (x) { return x.id === id; })[0];
+    var o = pt.history.filter(function (x) { return x.id === id; })[0];
     if (!o) { location.hash = "#/history"; return; }
     var groups = orderGroups(o);
     var h = top("Заявка " + dayMonth(o.created), "#/", "");
@@ -456,14 +472,14 @@
     });
     document.getElementById("excel").onclick = function () { shareExcel(exportRows(false, o), o.created); };
     document.getElementById("repeat").onclick = function () {
-      if (db.draft && filledCount() && !confirm("Заменить текущий черновик этой заявкой?")) return;
+      if (pt.draft && filledCount() && !confirm("Заменить текущий черновик этой заявкой?")) return;
       var entries = {};
       o.lines.forEach(function (l) { if (l.itemId) entries[l.itemId] = { left: "", qty: l.qty }; });
       newDraft(entries);
     };
     document.getElementById("del").onclick = function () {
       if (!confirm("Удалить эту заявку из истории?")) return;
-      db.history = db.history.filter(function (x) { return x.id !== id; });
+      pt.history = pt.history.filter(function (x) { return x.id !== id; });
       save();
       location.hash = "#/";
     };
@@ -472,9 +488,9 @@
   // --- Справочник ---
 
   function renderCatalog() {
-    var h = '<div class="hero"><div><h1>Справочник</h1></div></div>' +
-      '<p class="hint" style="margin:-8px 0 14px">' + suppliersNom(db.catalog.length) + " · " + positions(totalItems()) + "</p>";
-    db.catalog.forEach(function (s) {
+    var h = '<div class="hero"><div><h1>Справочник</h1></div></div>' + pointChips() +
+      '<p class="hint" style="margin:-8px 0 14px">' + suppliersNom(pt.catalog.length) + " · " + positions(totalItems()) + "</p>";
+    pt.catalog.forEach(function (s) {
       var digits = String(s.phone || "").replace(/\D/g, "");
       h += '<details class="card cat-sup"><summary><div><div class="t" style="font-weight:600">' + esc(s.name) + '</div><div class="label">' +
         esc([s.contact, phonePretty(s.phone)].filter(Boolean).join(" · ") || "нет контакта") + '</div></div><span class="label">' + s.items.length + " поз. ›</span></summary>" +
@@ -485,10 +501,11 @@
           return "<div>" + esc(it.name) + "<span>" + esc(it.cat ? it.cat + " · " : "") + esc(it.unit) + "</span></div>";
         }).join("") + "</div></details>";
     });
-    h += '<div class="gap"></div><button class="btn ghost" id="add-sup">+ Добавить поставщика</button><div class="gap"></div>' + importButton(db.catalog.length ? "Загрузить бланк заново из Excel" : "Загрузить бланк из Excel", !!db.catalog.length) +
+    h += '<div class="gap"></div><button class="btn ghost" id="add-sup">+ Добавить поставщика</button><div class="gap"></div>' + importButton(pt.catalog.length ? "Загрузить бланк заново из Excel" : "Загрузить бланк из Excel", !!pt.catalog.length) +
       '<p class="hint">Новый бланк заменит справочник. Прошлые заявки останутся.</p>';
     app.innerHTML = h;
     bindImport();
+    bindPointChips();
     var add = document.getElementById("add-sup");
     if (add) add.onclick = addSupplier;
   }
@@ -500,6 +517,16 @@
       '<input type="file" id="xlsx" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" style="position:absolute;left:-9999px"></label>';
   }
 
+  // Новый бланк для точки: черновик сохраняется, кроме позиций, которых в бланке больше нет.
+  function applyCatalog(x, catalog) {
+    x.catalog = catalog;
+    if (!x.draft) return;
+    var ids = {};
+    catalog.forEach(function (s) { ids[s.id] = 1; s.items.forEach(function (it) { ids[it.id] = 1; }); });
+    Object.keys(x.draft.entries).forEach(function (k) { if (!ids[k]) delete x.draft.entries[k]; });
+    Object.keys(x.draft.sent).forEach(function (k) { if (!ids[k]) delete x.draft.sent[k]; });
+  }
+
   function bindImport() {
     var input = document.getElementById("xlsx");
     if (!input) return;
@@ -507,16 +534,10 @@
       var file = input.files && input.files[0];
       input.value = "";
       if (!file) return;
-      if (db.catalog.length && !confirm("Заменить справочник данными из файла «" + file.name + "»?")) return;
+      if (pt.catalog.length && !confirm("Заменить справочник данными из файла «" + file.name + "»?")) return;
       toast("Читаю файл…");
       window.readBlank(file).then(function (catalog) {
-        db.catalog = catalog;
-        if (db.draft) {
-          var ids = {};
-          catalog.forEach(function (s) { ids[s.id] = 1; s.items.forEach(function (it) { ids[it.id] = 1; }); });
-          Object.keys(db.draft.entries).forEach(function (k) { if (!ids[k]) delete db.draft.entries[k]; });
-          Object.keys(db.draft.sent).forEach(function (k) { if (!ids[k]) delete db.draft.sent[k]; });
-        }
+        applyCatalog(pt, catalog);
         save();
         ui.sup = null;
         toast("Загружено: " + suppliersNom(catalog.length) + ", " + positions(totalItems()));
@@ -530,8 +551,8 @@
   var UNITS = ["шт", "л", "кг", "уп", "место", "кега"];
 
   function cleanDraftOf(ids) {
-    if (!db.draft) return;
-    ids.forEach(function (k) { delete db.draft.entries[k]; delete db.draft.sent[k]; });
+    if (!pt.draft) return;
+    ids.forEach(function (k) { delete pt.draft.entries[k]; delete pt.draft.sent[k]; });
   }
 
   function renderSupplier(id) {
@@ -566,7 +587,7 @@
     document.getElementById("f-del").onclick = function () {
       if (!confirm("Удалить поставщика «" + s.name + "» и все его позиции (" + s.items.length + ")?")) return;
       cleanDraftOf([s.id].concat(s.items.map(function (it) { return it.id; })));
-      db.catalog = db.catalog.filter(function (x) { return x.id !== s.id; });
+      pt.catalog = pt.catalog.filter(function (x) { return x.id !== s.id; });
       save();
       toast("Поставщик удалён");
       location.hash = "#/catalog";
@@ -575,7 +596,7 @@
 
   function addSupplier() {
     var s = { id: "s" + uid(), name: "Новый поставщик", contact: "", phone: "", items: [] };
-    db.catalog.push(s);
+    pt.catalog.push(s);
     save();
     location.hash = "#/sup/" + s.id;
   }
@@ -642,12 +663,115 @@
     };
   }
 
+  // --- Точки (подразделения) ---
+
+  function pointChips() {
+    return '<div class="chips points" id="points">' + db.points.map(function (x) {
+      var n = x.draft ? Object.keys(x.draft.entries).filter(function (k) { return x.draft.entries[k].qty > 0; }).length : 0;
+      return '<button class="chip' + (x.id === pt.id ? " on" : "") + '" data-p="' + esc(x.id) + '">' + esc(x.name) + (n ? " · " + n : "") + "</button>";
+    }).join("") + '<a class="chip" href="#/points">Точки…</a></div>';
+  }
+
+  function bindPointChips() {
+    var el = document.getElementById("points");
+    if (!el) return;
+    el.onclick = function (e) {
+      var b = e.target.closest("[data-p]"); if (!b) return;
+      if (b.dataset.p !== pt.id) { switchPoint(b.dataset.p); route(); }
+    };
+  }
+
+  function pointNameFromFile(fileName) {
+    var n = fileName.replace(/\.xlsx$/i, "").replace(/^заявка[\s_-]*/i, "").replace(/[_]+/g, " ").trim();
+    return n || "Новая точка";
+  }
+
+  function renderPoints() {
+    var h = top("Точки", "#/") +
+      '<p class="hint" style="margin:-6px 0 14px">У каждой точки свой бланк, свои заявки и история.</p><div class="list">';
+    db.points.forEach(function (x) {
+      var items = x.catalog.reduce(function (n, s) { return n + s.items.length; }, 0);
+      h += '<div class="card"><div class="sup-head"><div><div class="t">' + esc(x.name) + (x.id === pt.id ? ' <span class="status ok">· выбрана</span>' : "") +
+        '</div><div class="label">' + (x.catalog.length ? suppliersNom(x.catalog.length) + " · " + positions(items) : "бланк не загружен") +
+        (x.history.length ? " · заявок: " + x.history.length : "") + "</div></div></div>" +
+        '<div class="row2" style="margin-top:10px">' +
+        '<button class="btn ghost small" data-rename="' + esc(x.id) + '">Переименовать</button>' +
+        '<button class="btn ghost small" data-del="' + esc(x.id) + '">Удалить</button></div>' +
+        (x.id === pt.id ? "" : '<div class="gap" style="height:8px"></div><button class="btn small" data-open="' + esc(x.id) + '">Открыть</button>') + "</div>";
+    });
+    h += '</div><div class="gap"></div><button class="btn ghost" id="add-point">+ Добавить точку</button><div class="gap"></div>' +
+      '<label class="btn" style="cursor:pointer">Добавить точки из файлов Excel' +
+      '<input type="file" id="xlsx-many" multiple accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" style="position:absolute;left:-9999px"></label>' +
+      '<p class="hint">Можно выбрать сразу несколько бланков: каждый файл станет отдельной точкой, название возьмётся из имени файла («Заявка Кухня.xlsx» → «Кухня»). Если такая точка уже есть, у неё обновится бланк.</p>';
+    app.innerHTML = h;
+    app.querySelectorAll("[data-rename]").forEach(function (b) {
+      b.onclick = function () {
+        var x = db.points.filter(function (p) { return p.id === b.dataset.rename; })[0];
+        var name = prompt("Название точки", x.name);
+        if (name && name.trim()) { x.name = name.trim(); save(); renderPoints(); }
+      };
+    });
+    app.querySelectorAll("[data-del]").forEach(function (b) {
+      b.onclick = function () {
+        var x = db.points.filter(function (p) { return p.id === b.dataset.del; })[0];
+        if (db.points.length === 1) { toast("Нельзя удалить последнюю точку"); return; }
+        if (!confirm("Удалить точку «" + x.name + "» вместе с её бланком и историей заявок?")) return;
+        db.points = db.points.filter(function (p) { return p.id !== x.id; });
+        if (db.cur === x.id) switchPoint(db.points[0].id); else save();
+        renderPoints();
+      };
+    });
+    app.querySelectorAll("[data-open]").forEach(function (b) {
+      b.onclick = function () { switchPoint(b.dataset.open); location.hash = "#/"; };
+    });
+    document.getElementById("add-point").onclick = function () {
+      var name = prompt("Название новой точки", "");
+      if (!name || !name.trim()) return;
+      var x = newPoint(name.trim());
+      db.points.push(x);
+      switchPoint(x.id);
+      location.hash = "#/";
+    };
+    var many = document.getElementById("xlsx-many");
+    many.onchange = function () {
+      var files = Array.prototype.slice.call(many.files || []);
+      many.value = "";
+      if (!files.length) return;
+      toast("Читаю файлы: " + files.length);
+      var added = [], updated = [], failed = [];
+      // Единственную пустую точку (бланк ещё не загружали) заменим загруженными.
+      var only = db.points.length === 1 && !db.points[0].catalog.length && !db.points[0].history.length ? db.points[0].id : null;
+      files.reduce(function (chain, f) {
+        return chain.then(function () {
+          return window.readBlank(f).then(function (catalog) {
+            var name = pointNameFromFile(f.name);
+            var same = db.points.filter(function (x) { return x.name.toLowerCase() === name.toLowerCase() && x.id !== only; })[0];
+            if (same) { applyCatalog(same, catalog); updated.push(same.name); return; }
+            var x = newPoint(name);
+            x.catalog = catalog;
+            db.points.push(x);
+            added.push(x.name);
+          }, function () { failed.push(f.name); });
+        });
+      }, Promise.resolve()).then(function () {
+        if (only && added.length) db.points = db.points.filter(function (x) { return x.id !== only; });
+        if (!db.points.some(function (x) { return x.id === db.cur; })) db.cur = db.points[0].id;
+        pt = point();
+        save();
+        toast((added.length ? "Добавлены точки: " + added.join(", ") : "Новых точек нет") +
+          (updated.length ? ". Обновлён бланк: " + updated.join(", ") : "") +
+          (failed.length ? ". Не прочитались: " + failed.join(", ") : ""));
+        renderPoints();
+      });
+    };
+  }
+
   // --- Выгрузка в Excel ---
 
   function exportRows(fromDraft, order) {
     var rows = [["Поставщик", "Контакт", "Категория", "Название продукции", "Ед.изм.", "Заявка", "Остаток"]];
     if (fromDraft) {
-      db.catalog.forEach(function (s) {
+      pt.catalog.forEach(function (s) {
         var first = true;
         s.items.forEach(function (it) {
           var e = entry(it.id);
@@ -672,7 +796,7 @@
   }
 
   function shareExcel(rows, iso) {
-    var name = "Заявка бар " + shortDate(iso) + ".xlsx";
+    var name = "Заявка " + pt.name.replace(/[\\/:*?"<>|]/g, " ") + " " + shortDate(iso) + ".xlsx";
     var blob = window.makeXlsx(rows, { sheet: "Заявка", widths: [22, 22, 18, 40, 9, 9, 10], highlightCol: 5 });
     var file = null;
     try { file = new File([blob], name, { type: blob.type }); } catch (e) { file = null; }
@@ -689,7 +813,7 @@
   }
 
   window.addEventListener("hashchange", function () { route(); window.scrollTo(0, 0); });
-  window.addEventListener("storage", function (e) { if (e.key === KEY) { db = load(); route(); } });
+  window.addEventListener("storage", function (e) { if (e.key === KEY) { db = load(); pt = point(); route(); } });
   route();
 
   if ("serviceWorker" in navigator && location.protocol !== "file:") {

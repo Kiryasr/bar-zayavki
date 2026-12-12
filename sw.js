@@ -1,7 +1,7 @@
 /* Кладёт файлы приложения в телефон, чтобы оно открывалось без интернета.
    Отвечает из сохранённой копии сразу, а в фоне подтягивает новую версию:
    обновление видно со следующего открытия. */
-var CACHE = "bar-orders-v2";
+var CACHE = "bar-orders-v3";
 var FILES = ["./", "index.html", "app.css", "app.js", "xlsx.js", "xlsx-write.js", "manifest.webmanifest", "icon-180.png", "icon-192.png", "icon-512.png"];
 
 self.addEventListener("install", function (e) {
