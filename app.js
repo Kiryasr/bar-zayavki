@@ -815,7 +815,12 @@
     }
     // Меню «Поделиться» вызываем сразу в нажатии: иначе iPhone его не откроет.
     var canFiles = false;
-    try { canFiles = !!(navigator.share && navigator.canShare && navigator.canShare({ files: [file] })); } catch (e) { canFiles = false; }
+    function can(f) { try { return !!(navigator.share && navigator.canShare && navigator.canShare({ files: [f] })); } catch (e) { return false; } }
+    canFiles = can(file);
+    if (!canFiles) {
+      // Некоторые телефоны не знают тип Excel: пробуем отдать файл как «просто файл».
+      try { var alt = new File([blob], name, { type: "application/octet-stream" }); if (can(alt)) { file = alt; canFiles = true; } } catch (e) { /* остаёмся на запасном пути */ }
+    }
     if (canFiles) {
       try {
         navigator.share({ files: [file] }).catch(function (e) {
@@ -838,7 +843,17 @@
       '<p class="hint" style="margin:0 0 14px">' + esc(name) + "</p>" +
       '<a class="btn" href="' + url + '" download="' + esc(name) + '">Открыть файл</a><div class="gap"></div>' +
       '<button class="btn ghost" type="button">Закрыть</button></div>';
-    box.querySelector("button").onclick = function () { document.body.removeChild(box); URL.revokeObjectURL(url); };
+    var closed = false;
+    function close() {
+      if (closed) return;
+      closed = true;
+      if (box.parentNode) box.parentNode.removeChild(box);
+      setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+    }
+    box.querySelector("button").onclick = close;
+    box.onclick = function (e) { if (e.target === box) close(); };
+    // Нажали «Открыть файл»: окно больше не нужно, убираем его сразу, чтобы при возврате в приложение оно не висело.
+    box.querySelector("a").addEventListener("click", function () { setTimeout(close, 300); });
     document.body.appendChild(box);
   }
 
