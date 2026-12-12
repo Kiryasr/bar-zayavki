@@ -796,21 +796,48 @@
   }
 
   function shareExcel(rows, iso) {
-    var name = "Заявка " + pt.name.replace(/[\\/:*?"<>|]/g, " ") + " " + shortDate(iso) + ".xlsx";
-    var blob = window.makeXlsx(rows, { sheet: "Заявка", widths: [22, 22, 18, 40, 9, 9, 10], highlightCol: 5 });
-    var file = null;
-    try { file = new File([blob], name, { type: blob.type }); } catch (e) { file = null; }
-    if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
-      navigator.share({ files: [file], title: name }).catch(function () {});
+    if (typeof window.makeXlsx !== "function") {
+      toast("Приложение обновилось не до конца. Закройте его и откройте снова.");
       return;
     }
-    var a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = name;
-    document.body.appendChild(a); a.click(); document.body.removeChild(a);
-    setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000);
-    toast("Файл сохранён: " + name);
+    var name = "Заявка " + pt.name.replace(/[\\/:*?"<>|]/g, " ") + " " + shortDate(iso) + ".xlsx";
+    var blob, file = null;
+    try {
+      blob = window.makeXlsx(rows, { sheet: "Заявка", widths: [22, 22, 18, 40, 9, 9, 10], highlightCol: 5 });
+      file = new File([blob], name, { type: blob.type });
+    } catch (e) {
+      toast("Не получилось сделать файл: " + (e && e.message ? e.message : "ошибка"));
+      return;
+    }
+    // Меню «Поделиться» вызываем сразу в нажатии: иначе iPhone его не откроет.
+    var canFiles = false;
+    try { canFiles = !!(navigator.share && navigator.canShare && navigator.canShare({ files: [file] })); } catch (e) { canFiles = false; }
+    if (canFiles) {
+      try {
+        navigator.share({ files: [file] }).catch(function (e) {
+          if (e && e.name === "AbortError") return; // человек сам закрыл меню
+          offerDownload(blob, name);
+        });
+        return;
+      } catch (e) { /* ниже — запасной путь */ }
+    }
+    offerDownload(blob, name);
   }
+
+  // Запасной путь: экран со ссылкой на файл. Нажатие на ссылку открывает файл,
+  // а дальше его можно отправить кнопкой «Поделиться» телефона.
+  function offerDownload(blob, name) {
+    var url = URL.createObjectURL(blob);
+    var box = document.createElement("div");
+    box.className = "sheet";
+    box.innerHTML = '<div class="sheet-card"><div class="big" style="margin-top:0">Файл готов</div>' +
+      '<p class="hint" style="margin:0 0 14px">' + esc(name) + "</p>" +
+      '<a class="btn" href="' + url + '" download="' + esc(name) + '">Открыть файл</a><div class="gap"></div>' +
+      '<button class="btn ghost" type="button">Закрыть</button></div>';
+    box.querySelector("button").onclick = function () { document.body.removeChild(box); URL.revokeObjectURL(url); };
+    document.body.appendChild(box);
+  }
+
 
   window.addEventListener("hashchange", function () { route(); window.scrollTo(0, 0); });
   window.addEventListener("storage", function (e) { if (e.key === KEY) { db = load(); pt = point(); route(); } });

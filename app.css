@@ -202,3 +202,5 @@ body.with-footer .tabbar { display: none; }
 .units { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 8px; }
 .chips.points { margin-top: -6px; margin-bottom: 14px; }
 a.chip { text-decoration: none; display: inline-flex; align-items: center; }
+.sheet { position: fixed; inset: 0; z-index: 20; background: rgba(0,0,0,.45); display: flex; align-items: flex-end; justify-content: center; }
+.sheet-card { width: 100%; max-width: 560px; background: var(--card); border-radius: 20px 20px 0 0; padding: 20px 16px calc(env(safe-area-inset-bottom) + 20px); }
