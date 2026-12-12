@@ -195,3 +195,8 @@ body.with-footer .tabbar { display: none; }
 .sticky .chips { margin-bottom: 0; }
 .form { display: flex; flex-direction: column; gap: 6px; }
 .form .search { background: var(--bg); box-shadow: none; margin-bottom: 8px; }
+.edit-list { margin-top: 6px; }
+.edit-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 48px; padding: 6px 0;
+  border-top: 1px solid var(--line); color: var(--text); text-decoration: none; font-size: 16px; }
+.edit-row small { color: var(--muted2); font-size: 13px; white-space: nowrap; }
+.units { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 8px; }

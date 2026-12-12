@@ -152,7 +152,7 @@
     var parts = h.split("/");
     document.body.classList.remove("with-footer");
     tabbar.querySelectorAll("a").forEach(function (a) {
-      a.classList.toggle("on", a.dataset.tab === (parts[0] === "catalog" || parts[0] === "sup" ? "catalog" : "home"));
+      a.classList.toggle("on", a.dataset.tab === (parts[0] === "catalog" || parts[0] === "sup" || parts[0] === "item" ? "catalog" : "home"));
     });
     if (parts[0] === "fill" && db.draft) return renderFill();
     if (parts[0] === "review" && db.draft) return renderReview();
@@ -161,6 +161,7 @@
     if (parts[0] === "order") return renderOrder(parts[1]);
     if (parts[0] === "catalog") return renderCatalog();
     if (parts[0] === "sup") return renderSupplier(parts[1]);
+    if (parts[0] === "item") return renderItem(parts[1], parts[2]);
     return renderHome();
   }
 
@@ -343,9 +344,12 @@
         }).join("<br>") + "</div><div class=\"gap\"></div>" +
         '<a class="btn' + (sent ? " ghost small" : "") + '" href="#/send/' + esc(g.sup.id) + '">' + (sent ? "Открыть ещё раз" : "Отправить") + "</a></div>";
     });
-    h += '<div class="gap"></div><button class="btn ghost" id="finish">Завершить заявку</button>' +
+    h += '<div class="gap"></div><button class="btn ghost" id="excel">Выгрузить всю заявку в Excel</button>' +
+      '<p class="hint">Один файл со всеми позициями, заявкой и остатками, чтобы отправить на проверку управляющему.</p>' +
+      '<div class="gap"></div><button class="btn ghost" id="finish">Завершить заявку</button>' +
       '<p class="hint">Завершённая заявка уйдёт в «Прошлые заявки».</p>';
     app.innerHTML = h;
+    document.getElementById("excel").onclick = function () { shareExcel(exportRows(true), db.draft.created); };
     document.getElementById("finish").onclick = function () {
       var unsent = groups.filter(function (g) { return !db.draft.sent[g.sup.id]; }).length;
       if (unsent && !confirm("Не отправлено поставщикам: " + unsent + ". Всё равно завершить?")) return;
@@ -381,9 +385,9 @@
       '<textarea id="msg" class="message">' + esc(text) + "</textarea><div class=\"gap\"></div>" +
       '<button class="btn" id="share">' + ICON_SHARE + "Отправить…</button><div class=\"gap\"></div>" +
       '<div class="row2">' +
-      (digits ? '<a class="btn ghost small" id="wa" href="#">WhatsApp</a><a class="btn ghost small" href="tel:+' + digits + '">Позвонить</a>' : "") +
+      '<a class="btn ghost small" id="tg" href="#">Telegram</a>' +
       '<button class="btn ghost small" id="copy">Скопировать</button>' +
-      (digits ? "" : '<a class="btn ghost small" href="#/review">Назад к списку</a>') + "</div>" +
+      (digits ? '<a class="btn ghost small" href="tel:+' + digits + '">Позвонить</a>' : "") + "</div>" +
       '<label class="check"><input type="checkbox" id="sent"' + (sent ? " checked" : "") + "> Отметить как отправленное</label>";
     app.innerHTML = h;
     var msg = document.getElementById("msg");
@@ -402,11 +406,12 @@
     document.getElementById("copy").onclick = function () {
       copyText(msg.value).then(function (ok) { toast(ok ? "Текст скопирован" : "Не получилось скопировать"); });
     };
-    var wa = document.getElementById("wa");
-    if (wa) wa.onclick = function (e) {
+    document.getElementById("tg").onclick = function (e) {
+      // Открывает Telegram с готовым текстом: остаётся выбрать чат поставщика.
       e.preventDefault();
       markSent(true);
-      location.href = "https://wa.me/" + digits + "?text=" + encodeURIComponent(msg.value);
+      copyText(msg.value);
+      location.href = "tg://msg?text=" + encodeURIComponent(msg.value);
     };
     document.getElementById("sent").onchange = function (e) { markSent(e.target.checked); };
   }
@@ -439,7 +444,8 @@
         g.lines.map(function (l) { return esc(l.name) + " — " + num(l.qty) + " " + esc(l.unit) + (l.left ? ' <span class="label">(остаток ' + esc(l.left) + ")</span>" : ""); }).join("<br>") +
         '</div><div class="gap"></div><button class="btn ghost small" data-copy="' + i + '">Скопировать текст</button></div>';
     });
-    h += '<div class="gap"></div><button class="btn" id="repeat">Повторить заявку</button>' +
+    h += '<div class="gap"></div><button class="btn ghost" id="excel">Выгрузить в Excel</button><div class="gap"></div>' +
+      '<button class="btn" id="repeat">Повторить заявку</button>' +
       '<p class="hint">Создаст новую заявку с теми же количествами, их можно будет поправить.</p>' +
       '<button class="danger-link" id="del">Удалить из истории</button>';
     app.innerHTML = h;
@@ -448,6 +454,7 @@
         copyText(messageText(groups[Number(b.dataset.copy)], o.created)).then(function (ok) { toast(ok ? "Текст скопирован" : "Не получилось скопировать"); });
       };
     });
+    document.getElementById("excel").onclick = function () { shareExcel(exportRows(false, o), o.created); };
     document.getElementById("repeat").onclick = function () {
       if (db.draft && filledCount() && !confirm("Заменить текущий черновик этой заявкой?")) return;
       var entries = {};
@@ -478,10 +485,12 @@
           return "<div>" + esc(it.name) + "<span>" + esc(it.cat ? it.cat + " · " : "") + esc(it.unit) + "</span></div>";
         }).join("") + "</div></details>";
     });
-    h += '<div class="gap"></div>' + importButton(db.catalog.length ? "Загрузить бланк заново из Excel" : "Загрузить бланк из Excel", !!db.catalog.length) +
+    h += '<div class="gap"></div><button class="btn ghost" id="add-sup">+ Добавить поставщика</button><div class="gap"></div>' + importButton(db.catalog.length ? "Загрузить бланк заново из Excel" : "Загрузить бланк из Excel", !!db.catalog.length) +
       '<p class="hint">Новый бланк заменит справочник. Прошлые заявки останутся.</p>';
     app.innerHTML = h;
     bindImport();
+    var add = document.getElementById("add-sup");
+    if (add) add.onclick = addSupplier;
   }
 
   // --- Загрузка бланка и правка поставщика ---
@@ -518,15 +527,32 @@
     };
   }
 
+  var UNITS = ["шт", "л", "кг", "уп", "место", "кега"];
+
+  function cleanDraftOf(ids) {
+    if (!db.draft) return;
+    ids.forEach(function (k) { delete db.draft.entries[k]; delete db.draft.sent[k]; });
+  }
+
   function renderSupplier(id) {
     var s = supplier(id);
     if (!s) { location.hash = "#/catalog"; return; }
+    var cat = null, items = "";
+    s.items.forEach(function (it) {
+      if (it.cat !== cat) { cat = it.cat; if (cat) items += '<div class="cat">' + esc(cat) + "</div>"; }
+      items += '<a class="edit-row" href="#/item/' + esc(s.id) + "/" + esc(it.id) + '"><span>' + esc(it.name) +
+        "</span><small>" + esc(it.unit) + " ›</small></a>";
+    });
     app.innerHTML = top("Поставщик", "#/catalog") +
       '<div class="card form">' +
       '<label class="label" for="f-name">Название</label><input id="f-name" class="search" value="' + esc(s.name) + '">' +
       '<label class="label" for="f-contact">Контакт</label><input id="f-contact" class="search" placeholder="Имя менеджера" value="' + esc(s.contact) + '">' +
       '<label class="label" for="f-phone">Телефон</label><input id="f-phone" class="search" type="tel" placeholder="8 900 000-00-00" value="' + esc(phonePretty(s.phone)) + '">' +
-      '</div><div class="gap"></div><button class="btn" id="f-save">Сохранить</button>';
+      '<button class="btn small" id="f-save">Сохранить</button></div>' +
+      '<div class="section-title"><h2>Позиции (' + s.items.length + ")</h2></div>" +
+      '<a class="btn ghost small" href="#/item/' + esc(s.id) + '/new">+ Добавить позицию</a>' +
+      '<div class="edit-list">' + (items || '<div class="empty">Позиций пока нет</div>') + "</div>" +
+      '<button class="danger-link" id="f-del">Удалить поставщика</button>';
     document.getElementById("f-save").onclick = function () {
       var name = document.getElementById("f-name").value.trim();
       if (!name) { toast("Название не может быть пустым"); return; }
@@ -536,8 +562,130 @@
       s.phone = d.length === 11 ? "+7" + d.slice(1) : (d.length === 10 ? "+7" + d : "");
       save();
       toast("Сохранено");
+    };
+    document.getElementById("f-del").onclick = function () {
+      if (!confirm("Удалить поставщика «" + s.name + "» и все его позиции (" + s.items.length + ")?")) return;
+      cleanDraftOf([s.id].concat(s.items.map(function (it) { return it.id; })));
+      db.catalog = db.catalog.filter(function (x) { return x.id !== s.id; });
+      save();
+      toast("Поставщик удалён");
       location.hash = "#/catalog";
     };
+  }
+
+  function addSupplier() {
+    var s = { id: "s" + uid(), name: "Новый поставщик", contact: "", phone: "", items: [] };
+    db.catalog.push(s);
+    save();
+    location.hash = "#/sup/" + s.id;
+  }
+
+  function renderItem(supId, itemId) {
+    var s = supplier(supId);
+    if (!s) { location.hash = "#/catalog"; return; }
+    var isNew = itemId === "new";
+    var it = isNew ? { name: "", cat: (s.items[s.items.length - 1] || {}).cat || "", unit: "шт" }
+      : s.items.filter(function (x) { return x.id === itemId; })[0];
+    if (!it) { location.hash = "#/sup/" + supId; return; }
+    var cats = {};
+    s.items.forEach(function (x) { if (x.cat) cats[x.cat] = 1; });
+    var units = UNITS.slice();
+    if (units.indexOf(it.unit) < 0) units.push(it.unit);
+    app.innerHTML = top(isNew ? "Новая позиция" : "Позиция", "#/sup/" + supId, s.name) +
+      '<div class="card form">' +
+      '<label class="label" for="i-name">Название</label><input id="i-name" class="search" placeholder="Например: Сироп ваниль" value="' + esc(it.name) + '">' +
+      '<label class="label" for="i-cat">Категория</label><input id="i-cat" class="search" list="i-cats" placeholder="Например: Сиропы" value="' + esc(it.cat) + '">' +
+      '<datalist id="i-cats">' + Object.keys(cats).map(function (c) { return '<option value="' + esc(c) + '">'; }).join("") + "</datalist>" +
+      '<span class="label">Единица</span><div class="units">' + units.map(function (u) {
+        return '<button type="button" class="chip' + (u === it.unit ? " on" : "") + '" data-u="' + esc(u) + '">' + esc(u) + "</button>";
+      }).join("") + '</div><input id="i-unit" class="search" placeholder="или впишите свою" value="' + esc(it.unit) + '">' +
+      '<button class="btn small" id="i-save">' + (isNew ? "Добавить" : "Сохранить") + "</button></div>" +
+      (isNew ? "" : '<button class="danger-link" id="i-del">Удалить позицию</button>');
+    var unitInput = document.getElementById("i-unit");
+    app.querySelector(".units").onclick = function (e) {
+      var b = e.target.closest("[data-u]"); if (!b) return;
+      unitInput.value = b.dataset.u;
+      app.querySelectorAll(".units .chip").forEach(function (c) { c.classList.toggle("on", c === b); });
+    };
+    document.getElementById("i-save").onclick = function () {
+      var name = document.getElementById("i-name").value.trim().replace(/\s+/g, " ");
+      if (!name) { toast("Впишите название"); return; }
+      var cat = document.getElementById("i-cat").value.trim().replace(/\s+/g, " ");
+      var unit = unitInput.value.trim() || "шт";
+      if (isNew) {
+        var item = { id: "i" + uid(), name: name, cat: cat, unit: unit }, at = -1;
+        s.items.forEach(function (x, k) { if (x.cat === cat) at = k; });
+        if (at >= 0) s.items.splice(at + 1, 0, item); else s.items.push(item);
+      } else {
+        var oldCat = it.cat;
+        it.name = name; it.unit = unit; it.cat = cat;
+        if (cat !== oldCat) {
+          // Позиция переехала в другую категорию: ставим её к своим.
+          s.items.splice(s.items.indexOf(it), 1);
+          var pos = -1;
+          s.items.forEach(function (x, k) { if (x.cat === cat) pos = k; });
+          if (pos >= 0) s.items.splice(pos + 1, 0, it); else s.items.push(it);
+        }
+      }
+      save();
+      toast(isNew ? "Позиция добавлена" : "Сохранено");
+      location.hash = "#/sup/" + supId;
+    };
+    var del = document.getElementById("i-del");
+    if (del) del.onclick = function () {
+      if (!confirm("Удалить позицию «" + it.name + "»?")) return;
+      s.items = s.items.filter(function (x) { return x.id !== it.id; });
+      cleanDraftOf([it.id]);
+      save();
+      toast("Позиция удалена");
+      location.hash = "#/sup/" + supId;
+    };
+  }
+
+  // --- Выгрузка в Excel ---
+
+  function exportRows(fromDraft, order) {
+    var rows = [["Поставщик", "Контакт", "Категория", "Название продукции", "Ед.изм.", "Заявка", "Остаток"]];
+    if (fromDraft) {
+      db.catalog.forEach(function (s) {
+        var first = true;
+        s.items.forEach(function (it) {
+          var e = entry(it.id);
+          rows.push([first ? s.name : "", first ? [s.contact, phonePretty(s.phone)].filter(Boolean).join(", ") : "",
+            it.cat, it.name, it.unit, e.qty > 0 ? e.qty : "", leftValue(e.left)]);
+          first = false;
+        });
+      });
+    } else {
+      var last = null;
+      order.lines.forEach(function (l) {
+        rows.push([l.supId !== last ? l.supName : "", l.supId !== last ? phonePretty(l.phone) : "", l.cat, l.name, l.unit, l.qty, leftValue(l.left)]);
+        last = l.supId;
+      });
+    }
+    return rows;
+  }
+
+  function leftValue(v) {
+    var t = String(v || "").trim();
+    return /^\d+([.,]\d+)?$/.test(t) ? Number(t.replace(",", ".")) : t;
+  }
+
+  function shareExcel(rows, iso) {
+    var name = "Заявка бар " + shortDate(iso) + ".xlsx";
+    var blob = window.makeXlsx(rows, { sheet: "Заявка", widths: [22, 22, 18, 40, 9, 9, 10], highlightCol: 5 });
+    var file = null;
+    try { file = new File([blob], name, { type: blob.type }); } catch (e) { file = null; }
+    if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
+      navigator.share({ files: [file], title: name }).catch(function () {});
+      return;
+    }
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000);
+    toast("Файл сохранён: " + name);
   }
 
   window.addEventListener("hashchange", function () { route(); window.scrollTo(0, 0); });
